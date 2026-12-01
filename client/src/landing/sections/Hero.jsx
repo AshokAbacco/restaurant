@@ -27,7 +27,11 @@ const INTRO = [
 ];
 
 const PRIMARY = { label: "Start Now", to: "/login" };
-const SECONDARY = { label: "Book Demo", to: "/contact" };
+// Paste your YouTube link here. This is the only place to change it.
+const SECONDARY = {
+  label: "Watch Demo",
+  href: "https://www.youtube.com/watch?v=9EVyqGaY9xc&t=7s",
+};
 
 const HIGHLIGHTS = [
   { title: "Smart POS", sub: "Orders & billing" },
@@ -114,13 +118,15 @@ const Hero = () => (
             <Arrow />
           </Link>
 
-          <Link
-            to={SECONDARY.to}
+          <a
+            href={SECONDARY.href}
+            target="_blank"
+            rel="noopener noreferrer"
             className="inline-flex items-center gap-2 rounded-full border border-[#3FA34D] bg-white/80 px-7 py-3.5 text-[15px] font-semibold text-[#2E7D32] backdrop-blur-sm transition-colors hover:bg-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#171C17]"
           >
             <Play />
             {SECONDARY.label}
-          </Link>
+          </a>
         </div>
 
         {/* Four words on what the product actually does. Delete this list
