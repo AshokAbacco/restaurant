@@ -58,7 +58,7 @@ const CONTACT_DETAILS = [
   {
     icon: Phone,
     label: "Phone",
-    values: [{ text: "+91 98765 43210", href: "tel:+919876543210" }],
+    values: [{ text: "+91 99724 52044", href: "tel:+919972452044" }],
   },
   {
     icon: MapPin,
@@ -339,6 +339,7 @@ export default function ContactPage() {
                       name="lastName"
                       value={form.lastName}
                       onChange={handleChange}
+                      error={errors.lastName}
                       placeholder="Doe"
                       autoComplete="family-name"
                       maxLength={60}
@@ -366,7 +367,7 @@ export default function ContactPage() {
                     value={form.phone}
                     onChange={handleChange}
                     error={errors.phone}
-                    placeholder="+91 98765 43210"
+                    placeholder="+91 99724 52044"
                     autoComplete="tel"
                     maxLength={20}
                   />
