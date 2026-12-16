@@ -121,12 +121,92 @@ async function assertNoConflict({
 }
 
 // ==============================================
+// RESERVATION <-> TABLE SYNC
+// ==============================================
+//
+// A reservation becomes SEATED when its guests are given the table — either
+// from the Reservations page ("Seat") or when staff confirm "same customer"
+// on the POS and place an order (pos.service.js passes `reservationId`).
+//
+// It becomes COMPLETED once the table has been used and released again:
+// an order was opened on that table at/after the guests were seated, and
+// that table no longer has any open order (billed, cancelled, moved, …).
+// Rather than adding a hook to every place that can free a table (billing,
+// cancel, delete, transfer, merge, KOT move), this runs whenever
+// reservations or the table board are read, so both screens always agree.
+//
+// Cost: one query when nothing needs updating, two when something does.
+
+const CLOSED_ORDER_STATUSES = ["COMPLETED", "CANCELLED", "REFUNDED"];
+// Small allowance for clock skew between "seated" and the order insert.
+const SEAT_TO_ORDER_SLACK_MS = 2 * 60 * 1000;
+
+export async function syncSeatedReservations(outletId, { tableIds } = {}) {
+  const seated = await prisma.tableReservation.findMany({
+    where: {
+      outletId,
+      status: "SEATED",
+      ...(tableIds ? { tableId: { in: tableIds } } : {}),
+    },
+    select: {
+      id: true,
+      seatedAt: true,
+      table: {
+        select: {
+          orders: {
+            // Two days is plenty: a seated party doesn't sit longer, and it
+            // keeps this lookup small on tables with a long order history.
+            where: { createdAt: { gte: new Date(Date.now() - 48 * 3600 * 1000) } },
+            select: { status: true, createdAt: true, updatedAt: true },
+          },
+        },
+      },
+    },
+  });
+
+  const toComplete = [];
+  for (const r of seated) {
+    const orders = r.table?.orders || [];
+    if (orders.some((o) => !CLOSED_ORDER_STATUSES.includes(o.status))) continue;
+
+    const since = (r.seatedAt ? new Date(r.seatedAt).getTime() : 0) - SEAT_TO_ORDER_SLACK_MS;
+    const usedAfterSeating = orders.filter(
+      (o) => new Date(o.createdAt).getTime() >= since,
+    );
+    if (usedAfterSeating.length === 0) continue; // seated, but no order yet
+
+    const closedAt = usedAfterSeating.reduce(
+      (latest, o) => (o.updatedAt > latest ? o.updatedAt : latest),
+      usedAfterSeating[0].updatedAt,
+    );
+    toComplete.push({ id: r.id, completedAt: closedAt });
+  }
+
+  if (toComplete.length) {
+    await prisma.$transaction(
+      toComplete.map(({ id, completedAt }) =>
+        prisma.tableReservation.updateMany({
+          where: { id, status: "SEATED" },
+          data: { status: "COMPLETED", completedAt },
+        }),
+      ),
+    );
+  }
+
+  return new Set(toComplete.map((r) => r.id));
+}
+
+// ==============================================
 // LIST / GET
 // ==============================================
 
 // filters: { date, status, tableId, customer, phone }
 export async function listReservations(outletId, filters = {}) {
   const { date, status, tableId, customer, phone } = filters;
+
+  // Bring SEATED reservations up to date with their tables first, so the
+  // Reservations page shows COMPLETED as soon as the table is released.
+  await syncSeatedReservations(outletId);
 
   const where = { outletId };
 
@@ -155,6 +235,7 @@ export async function listReservations(outletId, filters = {}) {
 }
 
 export async function getReservationById(id, outletId) {
+  await syncSeatedReservations(outletId);
   return prisma.tableReservation.findFirst({
     where: { id, outletId },
     select: RESERVATION_SELECT,

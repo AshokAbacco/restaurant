@@ -2,6 +2,8 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import TableStrip from "./components/TableStrip";
+import ReservedTableConfirmModal from "../tableReservation/components/ReservedTableConfirmModal";
+import { isWithinBookingTime } from "../tableReservation/utils/reservationTiming";
 import MenuBrowser from "./components/MenuBrowser";
 import OrderTicket from "./components/OrderTicket";
 import KotPrintModal from "./components/KotPrintModal";
@@ -12,6 +14,8 @@ import {
   placeOrderAndSendToKitchen,
   getOnlinePlatforms,
   createOnlinePlatform,
+  updateOnlinePlatform,
+  deleteOnlinePlatform,
   getKitchenBranches,
   getTablesBoard,
   getOrder,
@@ -19,7 +23,8 @@ import {
   sendToKitchen,
 } from "./api/posApi";
 import { placeDineInOrder } from "../offline/offlineQueue";
-import { getSelectedCounterId } from "./api/counterContext";
+import { useBillingCounter } from "./api/counterContext";
+import { useAuth } from "../auth/AuthContext";
 import { fetchWithOfflineFallback } from "../offline/offlineCache";
 import { useCrm } from "../CRM/CrmContext";
 import { lookupCustomerByMobile, linkOrderCustomer } from "../CRM/crmApi";
@@ -104,14 +109,93 @@ export default function PosOrderScreen() {
       setAddingPlatform(false);
     }
   }
+
+  // Edit / delete a delivery platform from the ticket's dropdown. Both update
+  // the local list straight away so the dropdown reflects the change without
+  // a reload. They re-throw so the ticket can keep its edit form / dialog
+  // open on failure.
+  const [savingPlatform, setSavingPlatform] = useState(false);
+
+  async function handleEditPlatform(id, name) {
+    setSavingPlatform(true);
+    try {
+      const updated = await updateOnlinePlatform(id, { name });
+      setOnlinePlatforms((prev) =>
+        prev
+          .map((p) => (p.id === id ? { ...p, ...updated } : p))
+          .sort((a, b) => a.name.localeCompare(b.name)),
+      );
+    } catch (err) {
+      setError(err.message);
+      throw err;
+    } finally {
+      setSavingPlatform(false);
+    }
+  }
+
+  async function handleDeletePlatform(id) {
+    setSavingPlatform(true);
+    try {
+      await deleteOnlinePlatform(id);
+      setOnlinePlatforms((prev) => prev.filter((p) => p.id !== id));
+      setSelectedPlatformId((cur) => (cur === id ? "" : cur));
+    } catch (err) {
+      setError(err.message);
+      throw err;
+    } finally {
+      setSavingPlatform(false);
+    }
+  }
   // TableStrip's onSelect now hands back the FULL table object (id, status,
   // and its active order if occupied) — not just an id string. Keep the
   // whole object here since we'll need table.order shortly to support
   // "add items to an existing order"; derive a plain id below for anything
   // that only needs the id (the API payload, and the selectedTableId prop
   // TableStrip uses to highlight the active selection).
+  // Billing counter for the CURRENT branch only — auto-picked when the
+  // branch has one counter, chosen from a dropdown when it has several.
+  // Its id goes on every order placed from this screen (see counterId below).
+  const { user } = useAuth();
+  const billingCounter = useBillingCounter(user?.outlet?.id || null);
+
   const [selectedTable, setSelectedTable] = useState(null);
   const tableId = selectedTable?.id ?? null;
+
+  // ==========================================
+  // RESERVED TABLES
+  // ==========================================
+  //
+  // Picking a free table that is booked right now (see isWithinBookingTime)
+  // asks first: same customer who booked it, or a different one? Same
+  // customer -> the order carries `reservationId`, and the server marks the
+  // reservation SEATED with the order (then COMPLETED once the table is
+  // released). Different customer -> a warning, then the order goes ahead
+  // and the reservation stays BOOKED for the real guests.
+  const [pendingReservedTable, setPendingReservedTable] = useState(null);
+  const [linkedReservationId, setLinkedReservationId] = useState(null);
+
+  function handleSelectTable(table) {
+    const reservation = table?.upcomingReservation;
+    if (
+      table &&
+      table.id !== tableId &&
+      !table.order && // already in use -> adding items, not seating anyone
+      isWithinBookingTime(reservation)
+    ) {
+      setPendingReservedTable(table);
+      return;
+    }
+    setLinkedReservationId(null);
+    setSelectedTable(table);
+  }
+
+  function confirmReservedTable(sameCustomer) {
+    const table = pendingReservedTable;
+    setPendingReservedTable(null);
+    if (!table) return;
+    setLinkedReservationId(sameCustomer ? table.upcomingReservation?.id || null : null);
+    setSelectedTable(table);
+  }
 
   // Which floor tab TableStrip should open on, so a deep-linked table is
   // visible in the strip rather than selected-but-offscreen under another
@@ -138,7 +222,9 @@ export default function PosOrderScreen() {
         if (cancelled) return;
         const table = (data || []).find((t) => t.id === deepLinkTableId);
         if (!table) return;
-        setSelectedTable(table);
+        // Same check as tapping it in the strip — a reserved table opened
+        // from the Table View asks the same/different-customer question.
+        handleSelectTable(table);
         setDeepLinkFloorId(table.floorId || null);
       })
       // A stale link (table since deleted) or a failed board just means the
@@ -491,7 +577,7 @@ export default function PosOrderScreen() {
         // rather than from order entry.)
         const order = await createOrder({
           orderType,
-          counterId: getSelectedCounterId(),
+          counterId: billingCounter.counter?.id || null,
           kitchenBranchId: selectedKitchenBranchId || null,
           ...crmCustomerFields(),
           items,
@@ -518,7 +604,7 @@ export default function PosOrderScreen() {
         // screen) instead of navigating to /billing.
         const order = await placeOrderAndSendToKitchen({
           orderType: "DELIVERY",
-          counterId: getSelectedCounterId(),
+          counterId: billingCounter.counter?.id || null,
           onlinePlatformId: selectedPlatformId,
           kitchenBranchId: selectedKitchenBranchId || null,
           ...crmCustomerFields(),
@@ -570,9 +656,12 @@ export default function PosOrderScreen() {
         {
           orderType,
           tableId,
-          counterId: getSelectedCounterId(),
+          counterId: billingCounter.counter?.id || null,
           kitchenBranchId: selectedKitchenBranchId || null,
           ...crmCustomerFields(),
+          // Seats the reservation this table was confirmed for (same
+          // customer). Omitted for walk-ins / different customers.
+          ...(linkedReservationId ? { reservationId: linkedReservationId } : {}),
           items,
         },
         ticketMeta,
@@ -593,6 +682,7 @@ export default function PosOrderScreen() {
       setCart([]);
       setCustomer(null);
       setSelectedTable(null);
+      setLinkedReservationId(null);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -635,7 +725,7 @@ export default function PosOrderScreen() {
         <h1 className="font-mono text-base font-bold text-[#1F2937] sm:text-lg dark:text-white">
           POS · New Order
         </h1>
-        <CounterPicker />
+        <CounterPicker {...billingCounter} />
       </header>
 
       <SuccessToast
@@ -660,9 +750,20 @@ export default function PosOrderScreen() {
           <TableStrip
             selectedTableId={tableId}
             initialFloorId={deepLinkFloorId}
-            onSelect={setSelectedTable}
+            onSelect={handleSelectTable}
           />
         </div>
+      )}
+
+      {pendingReservedTable && (
+        <ReservedTableConfirmModal
+          open
+          table={pendingReservedTable}
+          reservation={pendingReservedTable.upcomingReservation}
+          onSameCustomer={() => confirmReservedTable(true)}
+          onDifferentCustomer={() => confirmReservedTable(false)}
+          onCancel={() => setPendingReservedTable(null)}
+        />
       )}
 
       <div
@@ -710,6 +811,9 @@ export default function PosOrderScreen() {
           onChangePlatform={setSelectedPlatformId}
           onAddPlatform={handleAddPlatform}
           addingPlatform={addingPlatform}
+          onEditPlatform={handleEditPlatform}
+          onDeletePlatform={handleDeletePlatform}
+          savingPlatform={savingPlatform}
           cart={cart}
           onIncrement={increment}
           onDecrement={decrement}

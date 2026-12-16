@@ -33,11 +33,23 @@ export async function createPlatform({ name }, outletId) {
     err.statusCode = 400;
     throw err;
   }
+  const trimmed = name.trim();
+
+  // A platform that was deleted while it still had past orders is kept as
+  // an inactive row (see deletePlatform). Adding the same name again just
+  // brings that row back instead of failing on the unique constraint.
+  const inactive = await prisma.onlinePlatform.findFirst({
+    where: { outletId, name: trimmed, isActive: false },
+  });
+  if (inactive) {
+    return prisma.onlinePlatform.update({ where: { id: inactive.id }, data: { isActive: true } });
+  }
+
   try {
-    return await prisma.onlinePlatform.create({ data: { outletId, name: name.trim() } });
+    return await prisma.onlinePlatform.create({ data: { outletId, name: trimmed } });
   } catch (err) {
     if (err.code === "P2002") {
-      const dup = new Error(`"${name.trim()}" is already in the list.`);
+      const dup = new Error(`"${trimmed}" is already in the list.`);
       dup.statusCode = 409;
       throw dup;
     }
@@ -52,17 +64,22 @@ export async function updatePlatform(id, { name, isActive }, outletId) {
     err.statusCode = 404;
     throw err;
   }
+  if (name !== undefined && !String(name).trim()) {
+    const err = new Error("Platform name is required.");
+    err.statusCode = 400;
+    throw err;
+  }
   try {
     return await prisma.onlinePlatform.update({
       where: { id },
       data: {
-        ...(name !== undefined ? { name: name.trim() } : {}),
+        ...(name !== undefined ? { name: String(name).trim() } : {}),
         ...(isActive !== undefined ? { isActive } : {}),
       },
     });
   } catch (err) {
     if (err.code === "P2002") {
-      const dup = new Error(`"${name?.trim()}" is already in the list.`);
+      const dup = new Error(`"${String(name ?? "").trim()}" is already in the list.`);
       dup.statusCode = 409;
       throw dup;
     }
@@ -70,9 +87,30 @@ export async function updatePlatform(id, { name, isActive }, outletId) {
   }
 }
 
-// Soft-deactivate only, never a hard delete — same reasoning as
-// BillingCounter: past orders should stay attributable to a real platform
-// name in reports, not point at a deleted row.
+// Delete from the POS dropdown. A platform that has never been used on an
+// order is removed outright. One that HAS past orders is only deactivated
+// (hidden from the dropdown) so those orders stay attributable to a real
+// platform name in reports and the Kitchen Display — same reasoning as
+// BillingCounter. Either way it disappears from the active list.
+export async function deletePlatform(id, outletId) {
+  const existing = await prisma.onlinePlatform.findFirst({
+    where: { id, outletId },
+    include: { _count: { select: { orders: true } } },
+  });
+  if (!existing) {
+    const err = new Error("Platform not found");
+    err.statusCode = 404;
+    throw err;
+  }
+  if (existing._count.orders === 0) {
+    await prisma.onlinePlatform.delete({ where: { id } });
+    return { id, deleted: true };
+  }
+  const platform = await prisma.onlinePlatform.update({ where: { id }, data: { isActive: false } });
+  return { ...platform, deleted: false };
+}
+
+// Kept for any existing caller that only wants to hide a platform.
 export async function deactivatePlatform(id, outletId) {
   const existing = await prisma.onlinePlatform.findFirst({ where: { id, outletId } });
   if (!existing) {

@@ -35,9 +35,12 @@ import { fetchWithOfflineFallback } from "../offline/offlineCache";
 import FloorTableCard from "./components/FloorTableCard";
 import CounterOrderCard from "./components/CounterOrderCard";
 import NewOrderTile from "./components/NewOrderTile";
+import { isReservedToday } from "../tableReservation/utils/reservationTiming";
 import {
   TABLE_STATE_META,
   TABLE_STATE_ORDER,
+  RESERVED_TODAY_META,
+  SEATED_META,
   cardOrder,
   deriveTableState,
   minutesSince,
@@ -287,6 +290,21 @@ const Dashboard = () => {
     return tally;
   }, [cardsByTableId, takeawayCards, deliveryGroups]);
 
+  // Tables with a booking for today (shown violet on the floor). Separate
+  // from the order-state counts above: a reserved table is still counted
+  // as Blank / Running / … there, this is an extra heads-up.
+  const { reservedTodayCount, seatedCount } = useMemo(() => {
+    let reserved = 0;
+    let seated = 0;
+    for (const t of tables) {
+      const r = t.upcomingReservation;
+      if (!isReservedToday(r)) continue;
+      if (r.status === "SEATED") seated += 1;
+      else reserved += 1;
+    }
+    return { reservedTodayCount: reserved, seatedCount: seated };
+  }, [tables]);
+
   // ==========================================
   // ACTIONS
   // ==========================================
@@ -411,6 +429,20 @@ const Dashboard = () => {
               </span>
             </span>
           ))}
+          <span className="flex items-center gap-1.5 text-[12px] text-[#6B7280] dark:text-[#9CA8A0]">
+            <span className={`h-2.5 w-2.5 rounded-full ${RESERVED_TODAY_META.swatch}`} />
+            {RESERVED_TODAY_META.label}
+            <span className="font-semibold text-[#1F2937] dark:text-white">
+              {reservedTodayCount}
+            </span>
+          </span>
+          <span className="flex items-center gap-1.5 text-[12px] text-[#6B7280] dark:text-[#9CA8A0]">
+            <span className={`h-2.5 w-2.5 rounded-full ${SEATED_META.swatch}`} />
+            {SEATED_META.label}
+            <span className="font-semibold text-[#1F2937] dark:text-white">
+              {seatedCount}
+            </span>
+          </span>
         </div>
       </div>
 

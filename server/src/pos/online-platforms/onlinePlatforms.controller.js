@@ -54,3 +54,12 @@ export async function deactivatePlatform(req, res) {
     handleError(res, err);
   }
 }
+
+export async function deletePlatform(req, res) {
+  try {
+    const result = await platformsService.deletePlatform(req.params.id, req.tenant.outletId);
+    res.json(result);
+  } catch (err) {
+    handleError(res, err);
+  }
+}

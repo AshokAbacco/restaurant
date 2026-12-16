@@ -10,6 +10,6 @@ router.get("/", platformsController.getPlatforms);
 router.get("/:id", platformsController.getPlatform);
 router.post("/", platformsController.createPlatform);
 router.put("/:id", platformsController.updatePlatform);
-router.delete("/:id", platformsController.deactivatePlatform);
+router.delete("/:id", platformsController.deletePlatform);
 
 export default router;

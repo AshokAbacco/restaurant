@@ -1,51 +1,74 @@
 // src/pos/components/CounterPicker.jsx
 //
-// Phase 2.2 — shown on the POS order screen whenever this device hasn't
-// picked a counter/terminal identity yet (see counterContext.js). A thin
-// banner, not a blocking modal — orders can still be placed without a
-// counter selected (counterId is optional end-to-end), this is just how
-// staff opt into Counter Summary reporting being accurate for this device.
-import { useEffect, useState } from "react";
+// Phase 2.2 — the billing counter this POS device is using, shown in the
+// order screen's header. A thin control, not a blocking modal — orders can
+// still be placed without a counter (counterId is optional end-to-end).
+//
+// Driven by useBillingCounter (counterContext.js), which only ever loads the
+// CURRENT branch's counters:
+//   - no counters in this branch  -> amber "Select counter" with the
+//                                    "add one in Settings" hint
+//   - exactly one counter         -> selected automatically, shown as a
+//                                    plain label (nothing to choose)
+//   - several counters            -> dropdown; amber until one is picked
+import { useEffect, useRef, useState } from "react";
 import { MapPin, ChevronDown } from "lucide-react";
-import { getCounters } from "../api/posApi";
-import { getSelectedCounter, setSelectedCounter } from "../api/counterContext";
 
-export default function CounterPicker({ onSelect }) {
-  const [current, setCurrent] = useState(getSelectedCounter());
-  const [counters, setCounters] = useState([]);
+const NEUTRAL =
+  "border-[#E7EAE1] dark:border-[#262B24] text-[#6B7280] dark:text-[#9CA8A0]";
+const NEEDS_PICK =
+  "border-amber-300 dark:border-amber-500/40 bg-amber-50 dark:bg-amber-500/10 text-amber-700 dark:text-amber-400 hover:bg-amber-100 dark:hover:bg-amber-500/20";
+
+export default function CounterPicker({ counters = [], counter, loading, select }) {
   const [open, setOpen] = useState(false);
-  const [loading, setLoading] = useState(false);
+  const rootRef = useRef(null);
 
+  // Close the menu on an outside click.
   useEffect(() => {
-    if (!open || counters.length > 0) return;
-    setLoading(true);
-    getCounters({ activeOnly: true })
-      .then(setCounters)
-      .catch(() => setCounters([]))
-      .finally(() => setLoading(false));
-  }, [open, counters.length]);
+    if (!open) return undefined;
+    const onDown = (e) => {
+      if (rootRef.current && !rootRef.current.contains(e.target)) setOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    return () => document.removeEventListener("mousedown", onDown);
+  }, [open]);
 
-  function handlePick(counter) {
-    setSelectedCounter(counter);
-    setCurrent(counter);
+  // Still loading this branch's counters and nothing saved for it yet —
+  // show nothing rather than flash a wrong or empty state.
+  if (loading && !counter) return null;
+
+  // Exactly one counter in this branch: it's the default, no dropdown.
+  if (!loading && counters.length === 1 && counter) {
+    return (
+      <span
+        className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold ${NEUTRAL}`}
+        title="Billing counter for this branch"
+      >
+        <MapPin className="h-3.5 w-3.5" />
+        {counter.name}
+      </span>
+    );
+  }
+
+  function handlePick(c) {
+    select?.(c);
     setOpen(false);
-    onSelect?.(counter);
   }
 
   return (
-    <div className="relative">
+    <div className="relative" ref={rootRef}>
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
         className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
-          current
-            ? "border-[#E7EAE1] dark:border-[#262B24] text-[#6B7280] dark:text-[#9CA8A0] hover:bg-[#F3F5EE] dark:hover:bg-white/5"
-            : "border-amber-300 dark:border-amber-500/40 bg-amber-50 dark:bg-amber-500/10 text-amber-700 dark:text-amber-400 hover:bg-amber-100 dark:hover:bg-amber-500/20"
+          counter
+            ? `${NEUTRAL} hover:bg-[#F3F5EE] dark:hover:bg-white/5`
+            : NEEDS_PICK
         }`}
-        title="Which physical counter/terminal is this?"
+        title="Which billing counter is this?"
       >
         <MapPin className="h-3.5 w-3.5" />
-        {current ? current.name : "Select counter"}
+        {counter ? counter.name : "Select counter"}
         <ChevronDown className="h-3 w-3" />
       </button>
 
@@ -61,9 +84,10 @@ export default function CounterPicker({ onSelect }) {
             counters.map((c) => (
               <button
                 key={c.id}
+                type="button"
                 onClick={() => handlePick(c)}
                 className={`block w-full rounded-md px-2 py-1.5 text-left text-xs font-medium ${
-                  current?.id === c.id
+                  counter?.id === c.id
                     ? "bg-[#EAF6EC] dark:bg-[#43B75A]/10 text-[#3FA34D] dark:text-[#43B75A]"
                     : "text-[#6B7280] dark:text-[#9CA8A0] hover:bg-[#F3F5EE] dark:hover:bg-white/5"
                 }`}

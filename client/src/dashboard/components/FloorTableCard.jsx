@@ -14,7 +14,16 @@ import {
   TABLE_STATE_META,
   formatAmount,
   formatElapsed,
+  RESERVED_TODAY_META,
+  SEATED_META,
 } from "../utils/tableStatus";
+import {
+  isReservedToday,
+  formatReservationDateTime,
+  formatReservationTime,
+  reservationStart,
+} from "../../tableReservation/utils/reservationTiming";
+
 
 function ActionButton({ label, onClick, disabled, children, tone }) {
   return (
@@ -46,6 +55,20 @@ const FloorTableCard = ({
   const isBlank = state === TABLE_STATE.BLANK;
   const isPaid = state === TABLE_STATE.PAID;
 
+  const reservation = table.upcomingReservation || null;
+  const reservedToday = isReservedToday(reservation);
+  // A free table booked for today takes the violet card; a busy table keeps
+  // its order colour and just gets a violet outline + "Rsvd" line, so the
+  // order state on the legend still reads correctly.
+  const blankReservedToday = isBlank && reservedToday;
+  const busyReservedToday =
+    !isBlank && reservedToday && reservation?.status === "BOOKED";
+  // Booked-and-waiting is violet; booked guests already seated are rose.
+  const rsvMeta =
+    reservation?.status === "SEATED" ? SEATED_META : RESERVED_TODAY_META;
+  const cardClass = blankReservedToday ? rsvMeta.card : meta.card;
+  const nameClass = blankReservedToday ? rsvMeta.text : meta.text;
+
   // A paid table's bill is closed — reopening it in the POS or re-raising
   // the invoice would work against a completed order. Save is the only
   // move left, and it just clears the card.
@@ -71,7 +94,14 @@ const FloorTableCard = ({
             }
           : undefined
       }
-      className={`flex min-h-[104px] flex-col justify-between rounded-lg border p-2 transition-colors ${meta.card} ${
+      title={
+        reservation
+          ? `${reservation.status === "SEATED" ? "Seated" : "Reserved"}: ${reservation.customerName} · ${formatReservationDateTime(reservation)}`
+          : undefined
+      }
+      className={`flex min-h-[104px] flex-col justify-between rounded-lg border p-2 transition-colors ${cardClass} ${
+        busyReservedToday ? "ring-2 ring-[#B9A5F0] dark:ring-[#6B55B8]" : ""
+      } ${
         isBlank
           ? "cursor-pointer hover:border-[#3FA34D] dark:hover:border-[#43B75A] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3FA34D]"
           : ""
@@ -87,7 +117,7 @@ const FloorTableCard = ({
         )}
 
         <p
-          className={`truncate text-[14px] font-semibold leading-snug ${meta.text}`}
+          className={`truncate text-[14px] font-semibold leading-snug ${nameClass}`}
           title={table.name}
         >
           {table.name}
@@ -98,6 +128,14 @@ const FloorTableCard = ({
             {formatAmount(order?.grandTotal)}
           </p>
         )}
+
+        {busyReservedToday && (
+          <p
+            className={`truncate text-[11px] font-semibold leading-tight ${RESERVED_TODAY_META.accent}`}
+          >
+            Rsvd {formatReservationTime(reservation)}
+          </p>
+        )}
       </div>
 
       {/* ============ ACTIONS ============ */}
@@ -105,14 +143,36 @@ const FloorTableCard = ({
       {isBlank ? (
         // Reservations are the one thing worth knowing about an empty
         // table, so the badge takes the space the buttons would have used.
-        table.upcomingReservation ? (
-          <p className="truncate text-center text-[12px] text-[#8A7420] dark:text-[#C9A94A]">
-            Reserved{" "}
-            {new Date(table.upcomingReservation.reservedFor).toLocaleTimeString(
-              "en-IN",
-              { hour: "numeric", minute: "2-digit" },
-            )}
-          </p>
+        reservation ? (
+          blankReservedToday ? (
+            <div className="min-w-0 text-center leading-tight">
+              <p className={`text-[10px] font-bold uppercase tracking-wide ${rsvMeta.accent}`}>
+                {reservation.status === "SEATED" ? "Seated" : "Reserved"}
+              </p>
+              {/* Date and time on their own lines — together they don't
+                  fit a ~95px card and were being cut off. */}
+              <p className={`truncate text-[11px] font-semibold ${rsvMeta.text}`}>
+                {formatReservationTime(reservation)}
+              </p>
+              <p className={`truncate text-[10px] ${rsvMeta.text}`}>
+                {reservationStart(reservation).toLocaleDateString("en-IN", {
+                  day: "numeric",
+                  month: "short",
+                  year: "numeric",
+                })}
+              </p>
+              <p className={`truncate text-[11px] ${rsvMeta.accent}`}>
+                {reservation.customerName}
+              </p>
+            </div>
+          ) : (
+            // A booking on a later day: same quiet badge as before, now
+            // with the date so "Reserved 7:30" isn't mistaken for tonight.
+            <div className="min-w-0 text-center text-[11px] leading-tight text-[#8A7420] dark:text-[#C9A94A]">
+              <p>Reserved</p>
+              <p className="truncate">{formatReservationDateTime(reservation)}</p>
+            </div>
+          )
         ) : (
           <span className="sr-only">Free — open in POS</span>
         )

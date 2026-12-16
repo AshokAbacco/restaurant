@@ -255,6 +255,9 @@ async function buildOrderPlan(payload, outletId, client = prisma) {
     // Which physical kitchen cooks this order. Applies to EVERY order type —
     // dine-in, takeaway, delivery and online all get routed the same way.
     kitchenBranchId,
+    // Table reservation this dine-in order is for — sent by the POS when
+    // staff confirm "same customer who booked this table". Optional.
+    reservationId,
     status = "NEW",
   } = payload;
 
@@ -376,6 +379,17 @@ async function buildOrderPlan(payload, outletId, client = prisma) {
       orderType === "DINE_IN" && tableId
         ? { where: { id: tableId }, data: { status: "OCCUPIED" } }
         : null,
+    // BOOKED -> SEATED for the reservation the guests arrived on. updateMany
+    // with the full guard (same outlet, same table, still BOOKED) so a stale
+    // or mismatched id is simply a no-op rather than an error that would
+    // block the order — and it can ride in the same batched transaction.
+    reservationUpdate:
+      orderType === "DINE_IN" && tableId && reservationId
+        ? {
+            where: { id: reservationId, outletId, tableId, status: "BOOKED" },
+            data: { status: "SEATED", seatedAt: new Date() },
+          }
+        : null,
   };
 }
 
@@ -436,6 +450,9 @@ export async function createOrder(payload, outletId, client = prisma) {
 
   if (plan.tableUpdate) {
     await client.restaurantTable.update(plan.tableUpdate);
+  }
+  if (plan.reservationUpdate) {
+    await client.tableReservation.updateMany(plan.reservationUpdate);
   }
 
   return order;
@@ -525,6 +542,9 @@ export async function createOrderAndSendToKitchen(payload, outletId) {
     prisma.order.create({ data: plan.orderData }),
     ...(plan.tableUpdate
       ? [prisma.restaurantTable.update(plan.tableUpdate)]
+      : []),
+    ...(plan.reservationUpdate
+      ? [prisma.tableReservation.updateMany(plan.reservationUpdate)]
       : []),
     ...kotCreates.map((data) => prisma.kitchenOrder.create({ data })),
   ];

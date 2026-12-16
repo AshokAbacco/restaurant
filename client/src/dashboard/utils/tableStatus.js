@@ -176,6 +176,27 @@ export const TABLE_STATE_META = {
   },
 };
 
+// Highlight for a table booked for TODAY. Violet so it can't be confused
+// with any of the order states on the legend (see TABLE_STATE_META).
+export const RESERVED_TODAY_META = {
+  label: "Reserved Today",
+  swatch: "bg-[#8B6FE0]",
+  card: "border-[#C9B8F5] dark:border-[#5B47A0] bg-[#F4F0FF] dark:bg-[#1E1833]",
+  text: "text-[#3F2D7A] dark:text-[#DCD2FA]",
+  accent: "text-[#6D4AC4] dark:text-[#B7A2F2]",
+};
+
+// Reserved guests who have ARRIVED and been seated (reservation SEATED).
+// Rose, so it reads clearly apart from violet "still waiting for them" and
+// from every order colour on the legend.
+export const SEATED_META = {
+  label: "Seated",
+  swatch: "bg-[#E8638F]",
+  card: "border-[#F3B5CA] dark:border-[#8A3352] bg-[#FDEEF3] dark:bg-[#2E1520]",
+  text: "text-[#7A1F42] dark:text-[#F7C9D9]",
+  accent: "text-[#C23A6A] dark:text-[#F28FB2]",
+};
+
 // Legend order — matches the reference layout, and reads as the actual
 // lifecycle a table moves through from left to right.
 export const TABLE_STATE_ORDER = [

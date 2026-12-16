@@ -1,5 +1,6 @@
 // src/pos/components/OrderTicket.jsx
 import { useState } from "react";
+import { FiEdit2, FiTrash2 } from "react-icons/fi";
 import AddOnPickerModal from "./AddOnPickerModal";
 import PosCustomerPanel from "./PosCustomerPanel";
 
@@ -18,6 +19,11 @@ export default function OrderTicket({
   onChangePlatform,
   onAddPlatform,
   addingPlatform = false,
+  // Edit / delete an existing platform. Optional — the buttons only render
+  // when the parent passes these handlers.
+  onEditPlatform,
+  onDeletePlatform,
+  savingPlatform = false,
   // Kitchen Branches — the PHYSICAL kitchen this order goes to ("Ground
   // Floor Kitchen"). Applies to every order type, not just dine-in.
   // Optional: an outlet that hasn't created any kitchens passes an empty
@@ -84,6 +90,45 @@ export default function OrderTicket({
     await onAddPlatform(name);
     setNewPlatformName("");
     setShowAddPlatform(false);
+  }
+
+  const selectedPlatform = onlinePlatforms.find((p) => p.id === selectedPlatformId) || null;
+  const [showEditPlatform, setShowEditPlatform] = useState(false);
+  const [editPlatformName, setEditPlatformName] = useState("");
+  const [confirmDeletePlatform, setConfirmDeletePlatform] = useState(null);
+
+  function openEditPlatform() {
+    if (!selectedPlatform) return;
+    setShowAddPlatform(false);
+    setEditPlatformName(selectedPlatform.name);
+    setShowEditPlatform((v) => !v);
+  }
+
+  async function handleSaveEditPlatform() {
+    const name = editPlatformName.trim();
+    if (!name || !selectedPlatform || !onEditPlatform) return;
+    if (name === selectedPlatform.name) {
+      setShowEditPlatform(false);
+      return;
+    }
+    try {
+      await onEditPlatform(selectedPlatform.id, name);
+      setShowEditPlatform(false);
+    } catch {
+      // Parent shows the error; keep the form open so the name can be fixed.
+    }
+  }
+
+  async function handleConfirmDeletePlatform() {
+    if (!confirmDeletePlatform || !onDeletePlatform) return;
+    try {
+      await onDeletePlatform(confirmDeletePlatform.id);
+      setShowEditPlatform(false);
+    } catch {
+      // Parent shows the error.
+    } finally {
+      setConfirmDeletePlatform(null);
+    }
   }
 
   return (
@@ -177,12 +222,68 @@ export default function OrderTicket({
               </select>
               <button
                 type="button"
-                onClick={() => setShowAddPlatform((v) => !v)}
+                onClick={() => {
+                  setShowEditPlatform(false);
+                  setShowAddPlatform((v) => !v);
+                }}
                 className="shrink-0 rounded-lg border border-[#E7EAE1] dark:border-[#262B24] px-2.5 py-1.5 text-xs font-semibold text-[#6B7280] dark:text-[#9CA8A0] hover:bg-[#F3F5EE] dark:hover:bg-white/5"
               >
                 + New
               </button>
+              {selectedPlatform && onEditPlatform && (
+                <button
+                  type="button"
+                  onClick={openEditPlatform}
+                  title={`Edit ${selectedPlatform.name}`}
+                  aria-label={`Edit ${selectedPlatform.name}`}
+                  className="shrink-0 rounded-lg border border-[#E7EAE1] dark:border-[#262B24] px-2 py-1.5 text-xs text-[#6B7280] dark:text-[#9CA8A0] hover:bg-[#F3F5EE] dark:hover:bg-white/5"
+                >
+                  <FiEdit2 className="h-3.5 w-3.5" />
+                </button>
+              )}
+              {selectedPlatform && onDeletePlatform && (
+                <button
+                  type="button"
+                  onClick={() => setConfirmDeletePlatform(selectedPlatform)}
+                  title={`Delete ${selectedPlatform.name}`}
+                  aria-label={`Delete ${selectedPlatform.name}`}
+                  className="shrink-0 rounded-lg border border-[#E7EAE1] dark:border-[#262B24] px-2 py-1.5 text-xs text-[#DC2626] hover:bg-[#FEF2F2] dark:text-[#F87171] dark:hover:bg-[#F87171]/10"
+                >
+                  <FiTrash2 className="h-3.5 w-3.5" />
+                </button>
+              )}
             </div>
+
+            {showEditPlatform && selectedPlatform && (
+              <div className="mt-1.5 flex gap-1.5">
+                <input
+                  value={editPlatformName}
+                  onChange={(e) => setEditPlatformName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") handleSaveEditPlatform();
+                    if (e.key === "Escape") setShowEditPlatform(false);
+                  }}
+                  autoFocus
+                  placeholder="Platform name"
+                  className="min-w-0 flex-1 rounded-lg border border-[#E7EAE1] dark:border-[#262B24] bg-white dark:bg-[#262B24] px-2 py-1.5 text-xs text-[#1F2937] dark:text-white placeholder:text-[#9CA3AF] focus:border-[#3FA34D] focus:outline-none dark:focus:border-[#43B75A]"
+                />
+                <button
+                  type="button"
+                  onClick={handleSaveEditPlatform}
+                  disabled={savingPlatform || !editPlatformName.trim()}
+                  className="shrink-0 rounded-lg bg-[#3FA34D] px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-[#358F42] disabled:cursor-not-allowed disabled:opacity-50 dark:bg-[#43B75A]"
+                >
+                  {savingPlatform ? "Saving…" : "Save"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowEditPlatform(false)}
+                  className="shrink-0 rounded-lg border border-[#E7EAE1] dark:border-[#262B24] px-2.5 py-1.5 text-xs font-semibold text-[#6B7280] dark:text-[#9CA8A0] hover:bg-[#F3F5EE] dark:hover:bg-white/5"
+                >
+                  Cancel
+                </button>
+              </div>
+            )}
 
             {showAddPlatform && (
               <div className="mt-1.5 flex gap-1.5">
@@ -200,6 +301,46 @@ export default function OrderTicket({
                 >
                   {addingPlatform ? "Adding…" : "Add"}
                 </button>
+              </div>
+            )}
+
+            {confirmDeletePlatform && (
+              <div
+                className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+                onClick={() => !savingPlatform && setConfirmDeletePlatform(null)}
+              >
+                <div
+                  role="dialog"
+                  aria-modal="true"
+                  onClick={(e) => e.stopPropagation()}
+                  className="w-full max-w-sm rounded-2xl border border-[#E7EAE1] dark:border-[#262B24] bg-white dark:bg-[#1D231D] p-5 shadow-xl"
+                >
+                  <h3 className="text-sm font-semibold text-[#1F2937] dark:text-white">
+                    Delete delivery platform?
+                  </h3>
+                  <p className="mt-2 text-xs text-[#6B7280] dark:text-[#9CA8A0]">
+                    Remove &ldquo;{confirmDeletePlatform.name}&rdquo; from the platform list? Past
+                    orders from this platform keep their platform name.
+                  </p>
+                  <div className="mt-4 flex justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeletePlatform(null)}
+                      disabled={savingPlatform}
+                      className="rounded-lg border border-[#E7EAE1] dark:border-[#262B24] px-3 py-1.5 text-xs font-semibold text-[#6B7280] dark:text-[#9CA8A0] hover:bg-[#F3F5EE] dark:hover:bg-white/5 disabled:opacity-50"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleConfirmDeletePlatform}
+                      disabled={savingPlatform}
+                      className="rounded-lg bg-[#DC2626] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#B91C1C] disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {savingPlatform ? "Deleting…" : "Delete"}
+                    </button>
+                  </div>
+                </div>
               </div>
             )}
           </div>

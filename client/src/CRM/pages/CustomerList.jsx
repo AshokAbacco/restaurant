@@ -5,13 +5,14 @@
 // the browser back button returns to the same page of results.
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { FiSearch, FiPlus, FiFilter, FiEye, FiEdit2, FiClock, FiX, FiChevronLeft, FiChevronRight, FiRefreshCw } from "react-icons/fi";
-import { listCustomers, listTags } from "../crmApi";
+import { FiSearch, FiPlus, FiFilter, FiEye, FiEdit2, FiClock, FiX, FiChevronLeft, FiChevronRight, FiRefreshCw, FiTrash2, FiAlertTriangle, FiUserCheck } from "react-icons/fi";
+import { listCustomers, listTags, deleteCustomer, updateCustomer } from "../crmApi";
+import { useAuth } from "../../auth/AuthContext";
 import CrmTabs from "../components/CrmTabs";
 import CustomerFormModal from "../components/CustomerFormModal";
 import {
-  CrmPage, SegmentBadge, StatusBadge, TagChip, ErrorNote, EmptyState, SEGMENTS,
-  inr, fmtDate, fmtDay, relativeDays, cardClass, inputClass, labelClass, btnPrimary, btnSecondary, chipClass,
+  CrmPage, SegmentBadge, StatusBadge, TagChip, ErrorNote, EmptyState, SEGMENTS, Modal, CRM_MANAGER_ROLES,
+  inr, fmtDate, relativeDays, cardClass, inputClass, labelClass, btnPrimary, btnSecondary, chipClass,
 } from "../components/crmUI";
 
 const FILTER_KEYS = ["segment", "tagId", "status", "hasDues", "minSpent", "maxSpent", "minOrders", "lastVisitFrom", "lastVisitTo", "occasion"];
@@ -37,6 +38,12 @@ export default function CustomerList() {
   const [showFilters, setShowFilters] = useState(() => FILTER_KEYS.some((k) => k !== "segment" && params.get(k)));
   const [editing, setEditing] = useState(null); // customer | "new" | null
   const [reloadKey, setReloadKey] = useState(0);
+  // Delete — Owner / Admin / Manager only (the server enforces the same).
+  const { user } = useAuth();
+  const canDelete = CRM_MANAGER_ROLES.includes(user?.role);
+  const [deleting, setDeleting] = useState(null); // customer pending confirmation
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
 
   const query = useMemo(() => Object.fromEntries(params.entries()), [params]);
   const page = Number(query.page || 1);
@@ -77,6 +84,63 @@ export default function CustomerList() {
       cancelled = true;
     };
   }, [query, page, limit, reloadKey]);
+
+  // A customer with orders or dues can't be deleted (the server refuses, so
+  // reports and bills keep pointing at a real customer). The popup offers
+  // "Mark inactive" for them instead of a Delete that would just fail.
+  const deletingHasHistory =
+    !!deleting && (Number(deleting.totalOrders) > 0 || Number(deleting.outstanding) > 0);
+
+  // Undo "Mark inactive" in one click. (Edit -> Status still works too.)
+  const [reactivatingId, setReactivatingId] = useState(null);
+  async function reactivate(c) {
+    setReactivatingId(c.id);
+    setError("");
+    try {
+      await updateCustomer(c.id, { status: "ACTIVE" });
+      // Show it straight away, then re-read so filters/sorting stay right.
+      setResult((r) => ({ ...r, data: r.data.map((x) => (x.id === c.id ? { ...x, status: "ACTIVE" } : x)) }));
+      setReloadKey((k) => k + 1);
+    } catch (err) {
+      setError(err.message || "Couldn't reactivate this customer.");
+    } finally {
+      setReactivatingId(null);
+    }
+  }
+
+  function openDelete(c) {
+    setDeleteError("");
+    setDeleting(c);
+  }
+
+  function closeDelete() {
+    if (deleteBusy) return;
+    setDeleting(null);
+    setDeleteError("");
+  }
+
+  async function confirmDelete() {
+    if (!deleting) return;
+    setDeleteBusy(true);
+    setDeleteError("");
+    try {
+      if (deletingHasHistory) {
+        await updateCustomer(deleting.id, { status: "INACTIVE" });
+      } else {
+        await deleteCustomer(deleting.id);
+        // Remove the row straight away, then re-read for correct totals.
+        setResult((r) => ({ ...r, data: r.data.filter((x) => x.id !== deleting.id), total: Math.max(0, r.total - 1) }));
+        // Deleted the only row on a later page -> step back a page.
+        if (result.data.length === 1 && page > 1) update({ page: page - 1 }, { resetPage: false });
+      }
+      setDeleting(null);
+      setReloadKey((k) => k + 1);
+    } catch (err) {
+      setDeleteError(err.message || "Couldn't delete this customer.");
+    } finally {
+      setDeleteBusy(false);
+    }
+  }
 
   const activeFilterCount = FILTER_KEYS.filter((k) => query[k]).length;
   const totalPages = Math.max(1, Math.ceil(result.total / limit));
@@ -216,10 +280,12 @@ export default function CustomerList() {
       {/* Table */}
       <div className={`${cardClass} overflow-hidden`}>
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[1500px] text-left text-sm">
+          <table className="w-full min-w-[900px] text-left text-sm">
             <thead className="bg-[#F3F5EE] text-xs font-semibold uppercase tracking-wide text-[#6B7280] dark:bg-white/5 dark:text-[#9CA8A0]">
               <tr>
-                {["Customer", "Mobile", "Email", "Address", "Orders", "Total spent", "Avg bill", "Last visit", "Favourite items", "Birthday / Anniv.", "Notes", "Status", ""].map((h) => (
+                {/* Kept short on purpose — email, address, favourite items, birthday /
+                    anniversary and notes are all on the customer's profile (View). */}
+                {["Customer", "Mobile", "Orders", "Total spent", "Avg bill", "Last visit", "Status", "Actions"].map((h) => (
                   <th key={h} className="whitespace-nowrap px-3 py-3">{h}</th>
                 ))}
               </tr>
@@ -234,10 +300,6 @@ export default function CustomerList() {
                     </button>
                   </td>
                   <td className="whitespace-nowrap px-3 py-3 font-mono text-[#1F2937] dark:text-[#E4E9E2]">{c.mobile}</td>
-                  <td className="max-w-[180px] truncate px-3 py-3 text-[#6B7280] dark:text-[#9CA8A0]" title={c.email || ""}>{c.email || "—"}</td>
-                  <td className="max-w-[200px] px-3 py-3 text-[#6B7280] dark:text-[#9CA8A0]">
-                    <span className="line-clamp-2" title={c.address || ""}>{[c.address, c.city].filter(Boolean).join(", ") || "—"}</span>
-                  </td>
                   <td className="px-3 py-3 font-semibold text-[#1F2937] dark:text-white">{c.totalOrders}</td>
                   <td className="whitespace-nowrap px-3 py-3 font-semibold text-[#1F2937] dark:text-white">{inr(c.totalSpent)}</td>
                   <td className="whitespace-nowrap px-3 py-3 text-[#1F2937] dark:text-[#E4E9E2]">{inr(c.avgBill)}</td>
@@ -245,23 +307,25 @@ export default function CustomerList() {
                     <span className="block text-[#1F2937] dark:text-[#E4E9E2]">{c.lastVisitAt ? fmtDate(c.lastVisitAt) : "—"}</span>
                     {c.lastVisitAt && <span className="text-xs text-[#9CA3AF] dark:text-[#6B7280]">{relativeDays(c.lastVisitAt)}</span>}
                   </td>
-                  <td className="max-w-[200px] px-3 py-3 text-[#6B7280] dark:text-[#9CA8A0]">
-                    {c.favoriteItems?.length ? c.favoriteItems.map((f) => `${f.name} (${f.quantity})`).join(", ") : "—"}
-                  </td>
-                 
-                  <td className="whitespace-nowrap px-3 py-3 text-xs text-[#6B7280] dark:text-[#9CA8A0]">
-                    <span className="block">🎂 {fmtDay(c.birthday)}</span>
-                    <span className="block">💍 {fmtDay(c.anniversary)}</span>
-                  </td>
-                  <td className="max-w-[200px] px-3 py-3 text-xs text-[#6B7280] dark:text-[#9CA8A0]">
-                    <span className="line-clamp-2" title={c.latestNote || ""}>{c.latestNote || "—"}</span>
-                  </td>
                   <td className="px-3 py-3"><StatusBadge status={c.status} /></td>
                   <td className="px-3 py-3">
                     <div className="flex items-center gap-1">
                       <IconBtn title="View profile" onClick={() => navigate(`/crm/customers/${c.id}`)}><FiEye /></IconBtn>
                       <IconBtn title="Edit customer" onClick={() => setEditing(c)}><FiEdit2 /></IconBtn>
                       <IconBtn title="Order history" onClick={() => navigate(`/crm/customers/${c.id}?tab=orders`)}><FiClock /></IconBtn>
+                      {c.status === "INACTIVE" && (
+                        <IconBtn
+                          title="Reactivate customer"
+                          tone="success"
+                          disabled={reactivatingId === c.id}
+                          onClick={() => reactivate(c)}
+                        >
+                          <FiUserCheck />
+                        </IconBtn>
+                      )}
+                      {canDelete && (
+                        <IconBtn title="Delete customer" tone="danger" onClick={() => openDelete(c)}><FiTrash2 /></IconBtn>
+                      )}
                     </div>
                   </td>
                 </tr>
@@ -298,6 +362,58 @@ export default function CustomerList() {
         </div>
       </div>
 
+      {deleting && (
+        <Modal
+          title={deletingHasHistory ? "Can't delete this customer" : "Delete customer?"}
+          onClose={closeDelete}
+          width="max-w-md"
+          footer={
+            <>
+              <button onClick={closeDelete} disabled={deleteBusy} className={btnSecondary}>Cancel</button>
+              {deletingHasHistory ? (
+                deleting.status !== "INACTIVE" && (
+                  <button onClick={confirmDelete} disabled={deleteBusy} className={btnPrimary}>
+                    {deleteBusy ? "Saving…" : "Mark inactive"}
+                  </button>
+                )
+              ) : (
+                <button
+                  onClick={confirmDelete}
+                  disabled={deleteBusy}
+                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-red-500 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-red-600 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <FiTrash2 /> {deleteBusy ? "Deleting…" : "Delete"}
+                </button>
+              )}
+            </>
+          }
+        >
+          <div className="flex gap-3">
+            <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-red-50 text-red-500 dark:bg-red-500/10 dark:text-red-400">
+              <FiAlertTriangle />
+            </span>
+            <div className="text-sm text-[#4B5563] dark:text-[#C8D0C9]">
+              <p>
+                <span className="font-semibold text-[#1F2937] dark:text-white">{deleting.name}</span>{" "}
+                <span className="font-mono text-xs text-[#6B7280] dark:text-[#9CA8A0]">({deleting.mobile})</span>
+              </p>
+              {deletingHasHistory ? (
+                <p className="mt-1">
+                  This customer has {Number(deleting.totalOrders) > 0 ? `${deleting.totalOrders} order${Number(deleting.totalOrders) === 1 ? "" : "s"}` : "outstanding dues"} on record,
+                  so they can't be deleted — their bills and reports must keep pointing to them.{" "}
+                  {deleting.status === "INACTIVE"
+                    ? "They're already marked inactive."
+                    : "You can mark them inactive instead."}
+                </p>
+              ) : (
+                <p className="mt-1">This permanently removes the customer and their loyalty history. This can&apos;t be undone.</p>
+              )}
+              {deleteError && <p className="mt-2 text-xs font-medium text-red-500">{deleteError}</p>}
+            </div>
+          </div>
+        </Modal>
+      )}
+
       {editing && (
         <CustomerFormModal
           customer={editing === "new" ? null : editing}
@@ -314,13 +430,20 @@ export default function CustomerList() {
   );
 }
 
-function IconBtn({ title, onClick, children }) {
+function IconBtn({ title, onClick, children, tone, disabled }) {
+  const look =
+    tone === "danger"
+      ? "text-[#6B7280] dark:text-[#9CA8A0] hover:bg-red-50 hover:text-red-500 dark:hover:bg-red-500/10 dark:hover:text-red-400"
+      : tone === "success"
+        ? "text-[#3FA34D] dark:text-[#43B75A] hover:bg-[#EAF6EC] dark:hover:bg-[#43B75A]/10"
+        : "text-[#6B7280] dark:text-[#9CA8A0] hover:bg-[#F3F5EE] hover:text-[#3FA34D] dark:hover:bg-white/5 dark:hover:text-[#43B75A]";
   return (
     <button
       title={title}
       aria-label={title}
       onClick={onClick}
-      className="flex h-8 w-8 items-center justify-center rounded-lg text-[#6B7280] hover:bg-[#F3F5EE] hover:text-[#3FA34D] dark:text-[#9CA8A0] dark:hover:bg-white/5 dark:hover:text-[#43B75A]"
+      disabled={disabled}
+      className={`flex h-8 w-8 items-center justify-center rounded-lg disabled:cursor-wait disabled:opacity-50 ${look}`}
     >
       {children}
     </button>

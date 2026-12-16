@@ -74,6 +74,18 @@ export const createOnlinePlatform = (payload) =>
     body: JSON.stringify(payload),
   });
 
+export const updateOnlinePlatform = (id, payload) =>
+  request(`/pos/online-platforms/${id}`, {
+    method: "PUT",
+    body: JSON.stringify(payload),
+  });
+
+// Removes the platform from the dropdown. The server hard-deletes it if no
+// order ever used it, otherwise just deactivates it so past orders keep
+// their platform name.
+export const deleteOnlinePlatform = (id) =>
+  request(`/pos/online-platforms/${id}`, { method: "DELETE" });
+
 export const createFloor = (payload) =>
   request("/pos/tables/floors", {
     method: "POST",

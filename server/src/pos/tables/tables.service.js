@@ -1,5 +1,6 @@
 // server/src/pos/tables/tables.service.js
 import prisma from "../../config/prisma.js";
+import { syncSeatedReservations } from "../../reservations/reservations.service.js";
 
 const WAITER_SELECT = { id: true, fullName: true, employeeCode: true };
 
@@ -623,34 +624,67 @@ async function getSettledOrdersByTable(tableIds, outletId) {
   return byTable;
 }
 
-// Powers the floor view's "Reserved 7:30 PM" badge — the single next
-// upcoming (still-BOOKED, in-the-future) reservation per table, batched
-// into one query for however many tableIds are passed in.
+// Powers the floor view's reservation badge — one reservation per table,
+// batched into a single query for however many tableIds are passed in.
+//
+// Which reservation a table shows, in priority order:
+//   1. A SEATED reservation whose party hasn't left yet (guests seated from
+//      the Reservations page or via the POS "same customer" confirmation).
+//   2. The next BOOKED reservation that hasn't ENDED yet — including one
+//      whose start time has already passed but is still inside its
+//      duration (previously that one vanished the moment it started, which
+//      is exactly when staff most need to see it).
+//
+// SEATED reservations are synced against the table's orders first (see
+// syncSeatedReservations), so a party whose bill is closed drops off here
+// and shows COMPLETED on the Reservations page at the same moment.
 async function getUpcomingReservationsByTable(tableIds, outletId) {
   if (tableIds.length === 0) return {};
 
-  const reservations = await prisma.tableReservation.findMany({
-    where: {
-      outletId,
-      tableId: { in: tableIds },
-      status: "BOOKED",
-      reservedFor: { gte: new Date() },
-    },
-    orderBy: { reservedFor: "asc" },
-    select: {
-      id: true,
-      tableId: true,
-      customerName: true,
-      partySize: true,
-      reservedFor: true,
-    },
-  });
+  const now = Date.now();
+  const lookback = new Date(now - 24 * 60 * 60 * 1000);
+
+  const [completedIds, reservations] = await Promise.all([
+    syncSeatedReservations(outletId, { tableIds }),
+    prisma.tableReservation.findMany({
+      where: {
+        outletId,
+        tableId: { in: tableIds },
+        OR: [
+          { status: "BOOKED", reservedFor: { gte: lookback } },
+          { status: "SEATED", seatedAt: { gte: lookback } },
+        ],
+      },
+      orderBy: { reservedFor: "asc" },
+      select: {
+        id: true,
+        tableId: true,
+        customerName: true,
+        customerPhone: true,
+        partySize: true,
+        reservedFor: true,
+        durationMinutes: true,
+        status: true,
+        seatedAt: true,
+      },
+    }),
+  ]);
 
   const byTable = {};
   for (const r of reservations) {
-    // Already sorted by reservedFor ascending — first one seen per table
-    // is that table's NEXT reservation; later ones for the same table are
-    // ignored here (the full list is available via listReservations).
+    if (completedIds.has(r.id)) continue;
+
+    if (r.status === "SEATED") {
+      byTable[r.tableId] = r; // a seated party always wins
+      continue;
+    }
+
+    const endsAt =
+      new Date(r.reservedFor).getTime() + (r.durationMinutes || 0) * 60000;
+    if (endsAt < now) continue; // window already over — not relevant now
+
+    // Sorted by reservedFor ascending, so the first BOOKED one kept is the
+    // table's next/current booking.
     if (!byTable[r.tableId]) byTable[r.tableId] = r;
   }
   return byTable;

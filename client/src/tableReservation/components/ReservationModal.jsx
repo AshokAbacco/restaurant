@@ -9,11 +9,15 @@
 // payload and calls onSave(payload), letting the parent page own all
 // tableReservationApi.js calls (matches the project's existing pattern in
 // Tables.jsx, where mutation calls live in the page, not the modal).
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { FiX, FiUser, FiPhone, FiUsers, FiCalendar, FiClock, FiGrid, FiFileText } from "react-icons/fi";
 
 const inputClass =
   "w-full pl-11 pr-4 py-2.5 rounded-xl border bg-white dark:bg-[#1D231D] text-[#1F2937] dark:text-white outline-none transition-all border-[#E7EAE1] dark:border-[#262B24] focus:border-[#3FA34D] dark:focus:border-[#43B75A]";
+
+// Borderless HH / MM boxes that sit inside the single Reservation Time field.
+const timeInputClass =
+  "w-9 bg-transparent border-0 outline-none rounded-md px-1 py-1 text-center tabular-nums text-[#1F2937] dark:text-white placeholder:text-[#9CA3AF] dark:placeholder:text-[#6B7280] hover:bg-[#F3F5EE] dark:hover:bg-white/5 focus:bg-[#F3F5EE] dark:focus:bg-white/5";
 
 const errorInputClass =
   "w-full pl-11 pr-4 py-2.5 rounded-xl border bg-white dark:bg-[#1D231D] text-[#1F2937] dark:text-white outline-none transition-all border-[#EF5350]";
@@ -99,6 +103,7 @@ export default function ReservationModal({
     notes: "",
     });
   const [errors, setErrors] = useState({});
+  const minuteInputRef = useRef(null);
 
     useEffect(() => {
     if (!open) return;
@@ -141,7 +146,76 @@ export default function ReservationModal({
   const handleChange = (e) => {
     const { name, value } = e.target;
     setForm((prev) => ({ ...prev, [name]: value }));
-    setErrors((prev) => ({ ...prev, [name]: "" }));
+    setErrors((prev) => ({
+      ...prev,
+      [name]: "",
+      // Hour / minute / AM-PM all report under one "time" error.
+      ...(name === "timeHour" || name === "timeMinute" || name === "period" ? { time: "" } : {}),
+    }));
+  };
+
+  // ---- Typed time entry (HH : MM) ----
+  // Digits only. Typing a first hour digit of 2–9 means "02"–"09" and jumps
+  // to minutes; same for a first minute digit of 6–9. Values are clamped to
+  // 1–12 / 0–59, padded to two digits on blur, and ↑ / ↓ step them. Typing
+  // "a" or "p" in either box switches AM / PM.
+  const setTimePart = (name, value) => handleChange({ target: { name, value } });
+
+  const handleHourInput = (e) => {
+    let v = e.target.value.replace(/\D/g, "").slice(0, 2);
+    if (v.length === 1 && Number(v) > 1) v = `0${v}`;
+    if (v.length === 2 && Number(v) > 12) v = "12";
+    setTimePart("timeHour", v);
+    if (v.length === 2) {
+      minuteInputRef.current?.focus();
+      minuteInputRef.current?.select();
+    }
+  };
+
+  const handleMinuteInput = (e) => {
+    let v = e.target.value.replace(/\D/g, "").slice(0, 2);
+    if (v.length === 1 && Number(v) > 5) v = `0${v}`;
+    if (v.length === 2 && Number(v) > 59) v = "59";
+    setTimePart("timeMinute", v);
+  };
+
+  const padTimePart = (name) => {
+    const v = form[name];
+    if (!v) return;
+    if (name === "timeHour") {
+      const n = Number(v);
+      setTimePart(name, String(n === 0 ? 12 : n).padStart(2, "0"));
+    } else {
+      setTimePart(name, v.padStart(2, "0"));
+    }
+  };
+
+  const handleTimeKeyDown = (name) => (e) => {
+    const key = e.key.toLowerCase();
+    if (key === "a" || key === "p") {
+      e.preventDefault();
+      setTimePart("period", key === "a" ? "AM" : "PM");
+      return;
+    }
+    if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+      e.preventDefault();
+      const step = e.key === "ArrowUp" ? 1 : -1;
+      if (name === "timeHour") {
+        const cur = Number(form.timeHour) || (step > 0 ? 0 : 1);
+        const next = ((cur - 1 + step + 12) % 12) + 1;
+        setTimePart(name, String(next).padStart(2, "0"));
+      } else {
+        const cur = form.timeMinute === "" ? (step > 0 ? -1 : 0) : Number(form.timeMinute);
+        const next = (cur + step + 60) % 60;
+        setTimePart(name, String(next).padStart(2, "0"));
+      }
+      return;
+    }
+    // Backspace on an empty minute box goes back to the hour box.
+    if (name === "timeMinute" && e.key === "Backspace" && !form.timeMinute) {
+      e.preventDefault();
+      e.currentTarget.parentElement?.querySelector('input[name="timeHour"]')?.focus();
+    }
   };
 
   const validate = () => {
@@ -179,7 +253,7 @@ export default function ReservationModal({
     ) {
         setErrors((prev) => ({
         ...prev,
-        time: "Please select a valid time",
+        time: "Please enter a valid time",
         }));
         return;
     }
@@ -337,86 +411,88 @@ export default function ReservationModal({
               )}
             </div>
 
-            {/* Time */}
+            {/* Time — one field that matches the other inputs: clock icon,
+                HH : MM pickers, and an AM / PM toggle on the right. */}
             <div>
-            <label className="block text-sm font-semibold text-[#1F2937] dark:text-[#E5E7EB] mb-1.5">
+              <label className="block text-sm font-semibold text-[#1F2937] dark:text-[#E5E7EB] mb-1.5">
                 Reservation Time
-            </label>
+              </label>
 
-            <div className="flex gap-2">
-                {/* Hour */}
-                <div className="relative flex-1">
-                <FiClock className="absolute left-4 top-3.5 text-[#9CA3AF] dark:text-[#6B7280] pointer-events-none" />
+              <div
+                className={`flex items-center gap-1 w-full pl-4 pr-1.5 py-1.5 rounded-xl border bg-white dark:bg-[#1D231D] transition-all ${
+                  errors.time
+                    ? "border-[#EF5350]"
+                    : "border-[#E7EAE1] dark:border-[#262B24] focus-within:border-[#3FA34D] dark:focus-within:border-[#43B75A]"
+                }`}
+              >
+                <FiClock className="shrink-0 text-[#9CA3AF] dark:text-[#6B7280] pointer-events-none" />
 
-                <select
+                <div className="flex flex-1 min-w-0 items-center justify-center">
+                  {/* Hour */}
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="off"
                     name="timeHour"
+                    aria-label="Hour"
+                    placeholder="HH"
+                    maxLength={2}
                     value={form.timeHour}
-                    onChange={handleChange}
-                    className={`w-full pl-11 pr-4 py-2.5 rounded-xl border bg-white dark:bg-[#1D231D] text-[#1F2937] dark:text-white outline-none ${
-                    errors.time
-                        ? "border-[#EF5350]"
-                        : "border-[#E7EAE1] dark:border-[#262B24] focus:border-[#3FA34D]"
-                    }`}
-                >
-                    <option value="">HH</option>
+                    onChange={handleHourInput}
+                    onKeyDown={handleTimeKeyDown("timeHour")}
+                    onFocus={(e) => e.target.select()}
+                    onBlur={() => padTimePart("timeHour")}
+                    className={timeInputClass}
+                  />
 
-                    {Array.from({ length: 12 }, (_, i) => {
-                    const hour = String(i + 1).padStart(2, "0");
+                  <span className="px-0.5 font-semibold text-[#9CA3AF] dark:text-[#6B7280]">:</span>
 
-                    return (
-                        <option key={hour} value={hour}>
-                        {hour}
-                        </option>
-                    );
-                    })}
-                </select>
-                </div>
-
-                {/* Minute */}
-                <div className="flex-1">
-                <select
+                  {/* Minute */}
+                  <input
+                    ref={minuteInputRef}
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="off"
                     name="timeMinute"
+                    aria-label="Minute"
+                    placeholder="MM"
+                    maxLength={2}
                     value={form.timeMinute}
-                    onChange={handleChange}
-                    className={`w-full px-4 py-2.5 rounded-xl border bg-white dark:bg-[#1D231D] text-[#1F2937] dark:text-white outline-none ${
-                    errors.time
-                        ? "border-[#EF5350]"
-                        : "border-[#E7EAE1] dark:border-[#262B24] focus:border-[#3FA34D]"
-                    }`}
-                >
-                    <option value="">MM</option>
-
-                    {Array.from({ length: 60 }, (_, i) => {
-                    const minute = String(i).padStart(2, "0");
-
-                    return (
-                        <option key={minute} value={minute}>
-                        {minute}
-                        </option>
-                    );
-                    })}
-                </select>
+                    onChange={handleMinuteInput}
+                    onKeyDown={handleTimeKeyDown("timeMinute")}
+                    onFocus={(e) => e.target.select()}
+                    onBlur={() => padTimePart("timeMinute")}
+                    className={timeInputClass}
+                  />
                 </div>
 
                 {/* AM / PM */}
-                <div className="w-[100px]">
-                <select
-                    name="period"
-                    value={form.period}
-                    onChange={handleChange}
-                    className="w-full px-4 py-2.5 rounded-xl border bg-white dark:bg-[#1D231D] text-[#1F2937] dark:text-white outline-none border-[#E7EAE1] dark:border-[#262B24] focus:border-[#3FA34D]"
+                <div
+                  role="group"
+                  aria-label="AM or PM"
+                  className="flex shrink-0 rounded-lg bg-[#F3F5EE] dark:bg-white/5 p-0.5"
                 >
-                    <option value="AM">AM</option>
-                    <option value="PM">PM</option>
-                </select>
+                  {["AM", "PM"].map((p) => (
+                    <button
+                      key={p}
+                      type="button"
+                      onClick={() => handleChange({ target: { name: "period", value: p } })}
+                      aria-pressed={form.period === p}
+                      className={`rounded-md px-2.5 py-1 text-xs font-semibold transition-colors ${
+                        form.period === p
+                          ? "bg-[#3FA34D] text-white dark:bg-[#43B75A]"
+                          : "text-[#6B7280] dark:text-[#9CA8A0] hover:text-[#1F2937] dark:hover:text-white"
+                      }`}
+                    >
+                      {p}
+                    </button>
+                  ))}
                 </div>
-            </div>
+              </div>
 
-            {errors.time && (
-                <p className="text-[#EF5350] text-xs mt-1.5">
-                {errors.time}
-                </p>
-            )}
+              {errors.time && (
+                <p className="text-[#EF5350] text-xs mt-1.5">{errors.time}</p>
+              )}
             </div>
           </div>
 

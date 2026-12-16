@@ -3,6 +3,10 @@ import { useEffect, useRef, useState } from "react";
 import { Plus, WifiOff } from "lucide-react";
 import { getTablesBoard, getFloors } from "../api/posApi";
 import TableManagerModal from "./TableManagerModal";
+import {
+  isReservedToday,
+  formatReservationTime,
+} from "../../tableReservation/utils/reservationTiming";
 import { fetchWithOfflineFallback } from "../../offline/offlineCache";
 import { subscribeToQueue } from "../../offline/offlineQueue";
 
@@ -18,6 +22,15 @@ const STATUS_STYLE = {
 // they still lead. OCCUPIED now comes next rather than last — it's a valid,
 // clickable action (adding items to what's already there), not a dead end.
 // RESERVED stays last/disabled since there's nothing to do with it yet.
+// A free table with a booking for today — still clickable (picking it asks
+// "same customer or different?" in PosOrderScreen), just visibly flagged.
+const RESERVED_TODAY_STYLE =
+  "border-[#C9B8F5] dark:border-[#5B47A0] bg-[#F4F0FF] dark:bg-[#7C5CD6]/10 text-[#5B3FA0] dark:text-[#C3B2F5] hover:border-[#7C5CD6]";
+
+// Booked guests who have already been seated — rose, matching the Table View.
+const SEATED_STYLE =
+  "border-[#F3B5CA] dark:border-[#8A3352] bg-[#FDEEF3] dark:bg-[#E8638F]/10 text-[#7A1F42] dark:text-[#F7C9D9] hover:border-[#E8638F]";
+
 const STATUS_SORT_RANK = { FREE: 0, OCCUPIED: 1, RESERVED: 2 };
 
 // onSelect now receives the FULL table object (id, status, and — if
@@ -208,6 +221,10 @@ export default function TableStrip({
                   isOffline && t.status === "OCCUPIED" && !isSelected;
                 const isDisabled =
                   (isReserved && !isSelected) || isLockedOffline;
+                const reservedToday =
+                  t.status === "FREE" &&
+                  !t.order &&
+                  isReservedToday(t.upcomingReservation);
                 return (
                   <button
                     key={t.id}
@@ -215,13 +232,19 @@ export default function TableStrip({
                     title={
                       isLockedOffline
                         ? "Adding to an occupied table needs a connection"
-                        : undefined
+                        : reservedToday
+                          ? `Reserved for ${t.upcomingReservation.customerName}`
+                          : undefined
                     }
                     onClick={() => onSelect(t)}
                     className={`shrink-0 rounded-lg border px-3 py-2 font-mono text-sm font-medium transition-colors ${
                       isSelected
                         ? "border-[#3FA34D] bg-[#3FA34D] text-white dark:border-[#43B75A] dark:bg-[#43B75A]"
-                        : STATUS_STYLE[t.status] || STATUS_STYLE.FREE
+                        : reservedToday
+                          ? t.upcomingReservation.status === "SEATED"
+                            ? SEATED_STYLE
+                            : RESERVED_TODAY_STYLE
+                          : STATUS_STYLE[t.status] || STATUS_STYLE.FREE
                     } ${isLockedOffline ? "cursor-not-allowed opacity-50" : ""}`}
                   >
                     {t.name}
@@ -230,6 +253,13 @@ export default function TableStrip({
                         · {t.capacity}p
                       </span>
                     ) : null}
+                    {reservedToday && (
+                      <span className="ml-1 text-xs font-semibold">
+                        · {t.upcomingReservation.status === "SEATED"
+                          ? "Seated"
+                          : `Rsvd ${formatReservationTime(t.upcomingReservation)}`}
+                      </span>
+                    )}
                     {t.status === "OCCUPIED" &&
                       !isSelected &&
                       !isLockedOffline && (
